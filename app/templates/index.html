@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAG_For_Company — Local Ollama Knowledge Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <h1>RAG_For_Company</h1>
+        <p class="subtitle">Local Ollama Inference</p>
+        <div class="brand-divider"></div>
+        <div class="badges">
+          <span class="badge">Embed: {{ embed_model }}</span>
+          <span class="badge">Chat: {{ chat_model }}</span>
+          <span class="badge">Index: {{ index_name }}</span>
+        </div>
+      </div>
+
+      <section class="panel upload-card">
+        <div class="panel-header">
+          <h2>Upload Document</h2>
+        </div>
+        <form id="upload-form" class="upload-form">
+          <label id="dropzone" class="dropzone" for="file-input">
+            <input
+              id="file-input"
+              class="sr-only"
+              type="file"
+              accept=".txt,.md,.csv,.json,.pdf,.docx,.png,.jpg,.jpeg,.webp"
+              required
+            />
+            <span class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <polyline points="9 15 12 12 15 15" />
+              </svg>
+            </span>
+            <span class="dropzone-title">Drag &amp; drop file or <span class="dropzone-link">Browse</span></span>
+            <span id="selected-file-name" class="dropzone-hint">PDF, DOCX, TXT, MD, CSV, JSON, Images</span>
+          </label>
+          <button type="submit" id="upload-btn" class="primary-btn">Upload &amp; Index</button>
+        </form>
+        <div id="upload-status" class="status-text" aria-live="polite"></div>
+      </section>
+
+      <section class="panel docs-panel">
+        <div class="panel-header">
+          <h2>Indexed Documents</h2>
+          <button id="refresh-docs-btn" class="ghost-btn" type="button">Refresh</button>
+        </div>
+        <ul id="documents-list" class="documents-list"></ul>
+      </section>
+    </aside>
+
+    <main class="chat-area">
+      <header class="chat-header">
+        <div class="chat-header-info">
+          <h2>Company Knowledge Chat</h2>
+          <div class="status-row">
+            <span id="health-dot" class="status-dot"></span>
+            <span id="health-pill" class="health-pill">Checking services...</span>
+          </div>
+        </div>
+        <button id="new-chat-btn" class="ghost-btn new-chat-btn" type="button">New Chat</button>
+      </header>
+
+      <div id="messages" class="messages">
+        <div class="welcome-card">
+          <div class="welcome-accent" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z" />
+              <path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9L5 17z" />
+            </svg>
+          </div>
+          <p>
+            Ask a question about your uploaded company documents. Answers are retrieved from Pinecone and generated locally with <strong>{{ chat_model }}</strong>.
+          </p>
+        </div>
+      </div>
+
+      <div class="prompt-dock">
+        <form id="chat-form" class="chat-form">
+          <div class="prompt-input-wrap">
+            <textarea
+              id="question-input"
+              rows="1"
+              placeholder="Ask a question about your uploaded documents..."
+              required
+            ></textarea>
+            <button
+              type="button"
+              id="attach-btn"
+              class="attach-btn"
+              title="Select a document to upload"
+              aria-label="Select a document to upload"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            </button>
+          </div>
+          <button type="submit" id="send-btn" class="send-btn" aria-label="Send question" title="Send">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </button>
+        </form>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
