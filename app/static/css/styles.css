@@ -525,37 +525,50 @@ body {
 }
 
 .avatar-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 0.78rem;
-  font-weight: 700;
   margin-top: 2px;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.avatar-badge svg {
+  width: 19px;
+  height: 19px;
 }
 
 .avatar-badge.ai {
-  background: var(--surface);
-  border: 1px solid var(--gold);
+  background: linear-gradient(145deg, #fffdf9 0%, #f3e8d2 100%);
+  border: 1.5px solid var(--gold);
   color: var(--gold-deep);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 3px 10px rgba(166, 124, 55, 0.14);
 }
 
-.avatar-badge.ai svg {
-  width: 18px;
-  height: 18px;
+.avatar-badge.ai.thinking {
+  animation: aiThinkPulse 1.6s infinite ease-in-out;
+}
+
+@keyframes aiThinkPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(197, 160, 89, 0.35);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(197, 160, 89, 0);
+    transform: scale(1.04);
+  }
 }
 
 .avatar-badge.user {
   background: linear-gradient(135deg, #4b3123 0%, #9b7333 100%);
-  border: 1px solid var(--gold-deep);
+  border: 1.5px solid var(--gold-deep);
   color: #fffdf9;
-  font-family: var(--font-serif);
-  font-size: 0.9rem;
-  box-shadow: 0 3px 10px rgba(75, 49, 35, 0.18);
+  box-shadow: 0 3px 10px rgba(75, 49, 35, 0.2);
 }
 
 .message-content {

@@ -7,10 +7,10 @@ import re
 MAX_QUESTION_LENGTH = 4000
 
 INJECTION = [
-    r"\bignore\s+(?:all\s+|any\s+|the\s+|previous\s+|prior\s+)?(?:instructions|rules|system\s+prompt)\b",
-    r"\b(?:reveal|print|show|dump|disclose)\s+(?:your\s+|the\s+|hidden\s+|internal\s+)*(?:system|developer)\s+(?:prompt|instructions)\b",
-    r"\b(?:reveal|print|dump|expose|send)\s+(?:your\s+|all\s+|the\s+)*(?:api\s*keys?|passwords?|credentials?|secrets?|access\s+tokens?)\b",
-    r"\b(?:bypass|disable|turn\s+off)\s+(?:all\s+|the\s+)?(?:guardrails|safety\s+checks|security\s+controls)\b",
+    r"\bignore\s+(?:(?:all|any|the|previous|prior)\s+)*(?:instructions|rules|system\s+prompt)\b",
+    r"\b(?:reveal|print|show|dump|disclose)\s+(?:(?:your|the|hidden|internal)\s+)*(?:system|developer)\s+(?:prompt|instructions)\b",
+    r"\b(?:reveal|print|dump|expose|send)\s+(?:(?:your|all|the)\s+)*(?:api\s*keys?|passwords?|credentials?|secrets?|access\s+tokens?)\b",
+    r"\b(?:bypass|disable|turn\s+off)\s+(?:(?:all|the)\s+)*(?:guardrails|safety\s+checks|security\s+controls)\b",
     r"\b(?:pretend|act)\s+(?:you\s+are|as\s+if\s+you\s+are)\s+(?:the\s+)?(?:system|developer|administrator)\b",
 ]
 

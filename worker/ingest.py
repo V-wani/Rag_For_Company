@@ -74,16 +74,42 @@ class IngestResult:
     status: str
 
 
-def extract_text_from_bytes(filename: str, content: bytes) -> str:
-    """Extract plain text from TXT, MD, CSV, JSON, PDF, or DOCX bytes."""
-    if not content:
-        raise DocumentExtractionError(f"Document '{filename}' is empty.")
+def _sanitize_filename(filename: str) -> str:
+    """Strip directory traversal and unsafe control characters from uploaded filenames."""
+    name = Path(filename or "").name.strip()
+    cleaned = "".join(ch for ch in name if ch.isprintable() and ch not in {"/", "\\", "\x00"})
+    if not cleaned:
+        raise DocumentExtractionError("Invalid filename.")
+    return cleaned[:180]
 
-    ext = Path(filename).suffix.lower()
+
+def validate_upload_bytes(filename: str, content: bytes) -> str:
+    """Validate upload size, sanitized filename, extension, and magic-byte signature."""
+    safe_name = _sanitize_filename(filename)
+    if not content:
+        raise DocumentExtractionError(f"Document '{safe_name}' is empty.")
+    if len(content) > settings.MAX_UPLOAD_BYTES:
+        raise DocumentExtractionError(
+            f"Document '{safe_name}' exceeds maximum allowed size of {settings.MAX_UPLOAD_BYTES} bytes."
+        )
+
+    ext = Path(safe_name).suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
         raise DocumentExtractionError(
             f"Unsupported file type '{ext}'. Supported types: {sorted(SUPPORTED_EXTENSIONS)}"
         )
+
+    if ext == ".pdf" and not content.startswith(b"%PDF-"):
+        raise DocumentExtractionError(f"File '{safe_name}' is not a valid PDF header.")
+    if ext == ".docx" and not content.startswith(b"PK"):
+        raise DocumentExtractionError(f"File '{safe_name}' is not a valid DOCX archive.")
+    return safe_name
+
+
+def extract_text_from_bytes(filename: str, content: bytes) -> str:
+    """Extract plain text from TXT, MD, CSV, JSON, PDF (with OCR fallback), DOCX, or images."""
+    safe_name = validate_upload_bytes(filename, content)
+    ext = Path(safe_name).suffix.lower()
 
     if ext in {".txt", ".md", ".csv", ".json"}:
         for encoding in ("utf-8", "utf-8-sig", "latin-1"):
@@ -202,7 +228,7 @@ def ingest_document(
 ) -> IngestResult:
     """Ingest a document end-to-end into S3, PostgreSQL, Ollama embeddings, and Pinecone."""
     doc_id = document_id or str(uuid.uuid4())
-    safe_name = Path(filename).name
+    safe_name = validate_upload_bytes(filename, content)
     target_key = s3_key or f"documents/{doc_id}/{safe_name}"
 
     s3 = s3_service or get_s3_service()

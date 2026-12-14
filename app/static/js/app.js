@@ -18,10 +18,17 @@ const healthPill = document.getElementById("health-pill");
 const healthDot = document.getElementById("health-dot");
 
 const AI_BADGE_SVG = `
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <rect x="6" y="6" width="12" height="12" rx="3" />
-    <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3" />
-    <text x="12" y="14.5" text-anchor="middle" font-size="6.5" font-weight="700" fill="currentColor" stroke="none">AI</text>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3a7.5 7.5 0 0 0-5.4 12.7c.4.4.7 1 .7 1.6V18a2 2 0 0 0 2 2h5.4a2 2 0 0 0 2-2v-.7c0-.6.3-1.2.7-1.6A7.5 7.5 0 0 0 12 3z" />
+    <path d="M9.5 22h5" />
+    <path d="M12 7.2l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" fill="currentColor" stroke="none" />
+  </svg>
+`;
+
+const USER_BADGE_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="8" r="4" fill="currentColor" fill-opacity="0.22" />
+    <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
   </svg>
 `;
 
@@ -37,17 +44,28 @@ const TRASH_SVG = `
 function createWelcomeCard() {
   const card = document.createElement("div");
   card.className = "welcome-card";
-  const modelText =
-    healthPill.dataset.chatModel || "qwen2.5:3b";
-  card.innerHTML = `
-    <div class="welcome-accent" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z" />
-        <path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9L5 17z" />
-      </svg>
-    </div>
-    <p>Ask a question about your uploaded company documents. Answers are retrieved from Pinecone and generated locally with <strong>${modelText}</strong>.</p>
+
+  const accent = document.createElement("div");
+  accent.className = "welcome-accent";
+  accent.setAttribute("aria-hidden", "true");
+  accent.innerHTML = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5L12 3z" />
+      <path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9L5 17z" />
+    </svg>
   `;
+
+  const paragraph = document.createElement("p");
+  paragraph.append(
+    document.createTextNode(
+      "Ask a question about your uploaded company documents. Answers are retrieved from Pinecone and generated locally with "
+    )
+  );
+  const strong = document.createElement("strong");
+  strong.textContent = healthPill.dataset.chatModel || "qwen2.5:3b";
+  paragraph.append(strong, document.createTextNode("."));
+
+  card.append(accent, paragraph);
   return card;
 }
 
@@ -68,9 +86,9 @@ function appendMessage(role, text, sources = [], { loading = false } = {}) {
   row.className = `message-row ${role}`;
 
   const avatar = document.createElement("div");
-  avatar.className = `avatar-badge ${role === "user" ? "user" : "ai"}`;
+  avatar.className = `avatar-badge ${role === "user" ? "user" : "ai"}${loading ? " thinking" : ""}`;
   if (role === "user") {
-    avatar.textContent = "U";
+    avatar.innerHTML = USER_BADGE_SVG;
   } else {
     avatar.innerHTML = AI_BADGE_SVG;
   }
@@ -105,7 +123,7 @@ function appendMessage(role, text, sources = [], { loading = false } = {}) {
 
   messagesEl.appendChild(row);
   messagesEl.scrollTop = messagesEl.scrollHeight;
-  return { row, content, bubble, sourcesEl };
+  return { row, avatar, content, bubble, sourcesEl };
 }
 
 function setUploadStatus(message, state = "") {
@@ -328,6 +346,7 @@ chatForm.addEventListener("submit", async (e) => {
         } else if (payload.type === "token") {
           if (!hasFirstToken) {
             hasFirstToken = true;
+            assistantMsg.avatar.classList.remove("thinking");
             assistantMsg.bubble.textContent = "";
           }
           assistantMsg.bubble.textContent += payload.content;
@@ -350,8 +369,10 @@ chatForm.addEventListener("submit", async (e) => {
       }
     }
   } catch (err) {
+    assistantMsg.avatar.classList.remove("thinking");
     assistantMsg.bubble.textContent = `Chat error: ${err.message}`;
   } finally {
+    assistantMsg.avatar.classList.remove("thinking");
     sendBtn.disabled = false;
   }
 });

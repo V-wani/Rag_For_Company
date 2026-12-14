@@ -1,79 +1,163 @@
-# RAG_For_Company
+<div align="center">
 
-Production-ready Retrieval-Augmented Generation (RAG) system powered by **local Ollama** for AI inference (`mxbai-embed-large` embeddings + `qwen2.5:3b` chat), **AWS S3** for document storage, **Pinecone** (`vwani-rag-index`, 1024 dimensions) for vector similarity search, **PostgreSQL** for relational metadata and chat history, and **GlassFlow Rius** for OpenTelemetry observability.
+# Rag_For_Company (Atlas Architecture + Local Ollama)
 
-## Architecture
+### Company Knowledge Assistant with RAG, LangGraph, Local Ollama, AWS S3, Pinecone & PostgreSQL
 
-```text
-Document Upload → AWS S3 → Text Extraction → Chunking
-  → Ollama Embeddings (mxbai-embed-large, 1024d) → Pinecone (vwani-rag-index)
-  → Similarity Search → Retrieved Context → Ollama Chat (qwen2.5:3b) → Final Response
-```
+**Document intelligence · Scanned-PDF OCR · Conversational memory · Guardrails · Human review · Observability**
 
-- **AI Inference**: 100% local via Ollama (no AWS Bedrock calls or Bedrock credentials required).
-- **Document Storage**: AWS S3 (`boto3`).
-- **Vector Store**: Pinecone (`1024`-dimensional cosine index).
-- **Relational Store**: PostgreSQL (`psycopg3`).
-- **Observability**: GlassFlow Rius (`glassflow-rius`).
+[Overview](#overview) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Tests](#running-tests) · [API Reference](#api-reference) · [Documentation](#documentation)
+
+</div>
 
 ---
 
-## 1. Install Ollama on Windows
+## Overview
 
-1. Download the official Windows installer from [https://ollama.com/download](https://ollama.com/download) and run `OllamaSetup.exe`.
-2. Or install via `winget` in PowerShell:
-   ```powershell
-   winget install Ollama.Ollama
-   ```
-3. Verify the installation:
-   ```powershell
-   ollama --version
-   ```
+**Rag_For_Company** follows the clean modular structure of **ATLAS-Enterprise-AI**, migrated so **100% of AI inference runs locally through Ollama** (`mxbai-embed-large` for embeddings and `qwen2.5:3b` for chat/streaming) instead of AWS Bedrock. **AWS S3** remains active for document storage alongside **Pinecone** (`vwani-rag-index`, 1024 dimensions), **Render PostgreSQL**, and **GlassFlow Rius** observability.
 
-## 2. Download Required Models
+## Key Features
 
-Pull both the embedding model and the chat model locally:
+| Capability | Description |
+| --- | --- |
+| Document ingestion | Uploads `.pdf`, `.docx`, `.txt`, `.md`, `.csv`, `.json`, and image files to AWS S3, extracts text (with local `RapidOCR` fallback for scanned PDFs), chunks, and indexes into Pinecone. |
+| Local Ollama AI | Generates 1024-dimensional embeddings via `mxbai-embed-large` and grounded streaming/sync answers via `qwen2.5:3b` (no AWS Bedrock credentials needed). |
+| LangGraph workflow | 5-node workflow (`guard → retrieve → generate / no_evidence → validate`) with source citations. |
+| Conversation memory | Persists chat turns in PostgreSQL `chat_messages` and uses recent turns for follow-up questions. |
+| Guardrails & Audit | Deterministic prompt-injection input checks, sensitive-output redaction, and PostgreSQL `audit_events` logging. |
+| HITL & Feedback | Endpoints for answer feedback (`feedback`) and admin review decisions (`approvals`). |
+| Observability | GlassFlow Rius (`glassflow-rius`) OpenTelemetry spans for ingestion, retrieval, and Ollama LLM calls. |
+| Editorial Web UI | Warm ivory/espresso interface with drag-and-drop upload, indexed document list, and live SSE streaming chat. |
 
-```powershell
-ollama pull mxbai-embed-large
-ollama pull qwen2.5:3b
+## Technology Stack
+
+| Layer | Technology | Purpose |
+| --- | --- | --- |
+| Backend | Python, FastAPI, Uvicorn | APIs, SSE streaming, and UI serving |
+| Frontend | HTML, CSS, JavaScript | Warm ivory/espresso editorial interface |
+| Orchestration | LangGraph | Stateful RAG workflow |
+| Chat LLM | **Ollama — `qwen2.5:3b`** | Local grounded response generation (`http://localhost:11434/api/chat`) |
+| Embeddings | **Ollama — `mxbai-embed-large`** | Local 1024-dim embeddings (`http://localhost:11434/api/embed`) |
+| OCR Fallback | RapidOCR + Pillow | Text extraction for scanned PDFs and images |
+| Vector database | Pinecone (`vwani-rag-index`) | 1024-dim cosine semantic search |
+| Object storage | Amazon S3 (`boto3`) | Raw document storage |
+| Relational database | PostgreSQL (Render, `psycopg3`) | `documents`, `feedback`, `audit_events`, `approvals`, `chat_messages` |
+| Observability | GlassFlow Rius | AI workflow tracing |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U[User / Browser UI] -->|Upload document| API[FastAPI]
+    API --> ING[worker/ingest.py]
+    ING -->|Store original file| S3[Amazon S3]
+    ING -->|Extract text / RapidOCR + chunk| OLL_E[Ollama: mxbai-embed-large 1024d]
+    OLL_E -->|Upsert vectors| PC[Pinecone: vwani-rag-index]
+    ING -->|Metadata + audit| DB[(Render PostgreSQL)]
+
+    U -->|Ask question| API
+    API --> GR[LangGraph RAG + Guardrails]
+    GR -->|Conversation history| DB
+    GR -->|Embed query| OLL_E
+    GR -->|Similarity search| PC
+    GR -->|Generate / stream answer| OLL_C[Ollama: qwen2.5:3b]
+    GR -->|Answer + sources| API
+    API --> U
+    API -.->|Traces| RIUS[GlassFlow Rius]
 ```
 
-Verify both models are downloaded:
+## Repository Structure
+
+```text
+.
+├── app/
+│   ├── main.py                     # FastAPI routes, SSE streaming, and UI serving
+│   ├── config.py                   # Pydantic settings (.env configuration)
+│   ├── aws.py                      # AWS S3 storage service (no Bedrock)
+│   ├── services/
+│   │   ├── __init__.py
+│   │   └── ollama_service.py       # Centralized Ollama embeddings & chat client
+│   ├── db.py                       # PostgreSQL connection(), audit(), and CRUD helpers
+│   ├── demo_context.py             # Single-workspace Principal context
+│   ├── vector.py                   # Pinecone 1024-dim verification, upsert & search
+│   ├── graph.py                    # LangGraph 5-node RAG workflow
+│   ├── rag.py                      # RAGPipeline (sync + streaming)
+│   ├── memory.py                   # PostgreSQL conversation history
+│   ├── guardrails.py               # Input/output safety guardrails
+│   ├── observability.py            # GlassFlow Rius tracing
+│   ├── templates/index.html        # Web UI HTML
+│   └── static/
+│       ├── css/styles.css          # Warm ivory/espresso editorial styling
+│       └── js/app.js               # Upload, document list & SSE chat client
+├── worker/
+│   └── ingest.py                   # S3 upload, PDF/DOCX/OCR extraction, chunking & indexing
+├── infra/
+│   └── schema.sql                  # PostgreSQL schema (5 tables)
+├── scripts/
+│   └── init_db.py                  # Transactional PostgreSQL schema initializer
+├── test/
+│   ├── ollama_connection_test.py   # Test 1: Ollama server & model availability
+│   ├── ollama_embedding_test.py    # Test 2: mxbai-embed-large 1024d embeddings
+│   ├── ollama_chat_test.py         # Test 3: qwen2.5:3b chat & streaming
+│   ├── pinecone_ollama_test.py     # Test 4: Pinecone 1024d search & cleanup
+│   └── full_rag_integration_test.py# Test 5: Full S3 + Ollama + Pinecone + PG + Rius test
+├── docs/
+│   ├── SETUP.md
+│   ├── 1. Complete_Setup_and_Testing_Guide.md
+│   ├── 2. Render_PostgreSQL_VSCode_SQLTools_Setup.md
+│   └── 3. Atlas_Implementation_Steps.md
+├── Dockerfile
+├── test.py
+├── requirements.txt
+└── .env.example
+```
+
+## Prerequisites
+
+- Python 3.11+ (tested with Python 3.13)
+- [Ollama for Windows](https://ollama.com/download) with `mxbai-embed-large` and `qwen2.5:3b`
+- AWS account with an S3 bucket
+- Pinecone API key
+- PostgreSQL database (Render)
+- Optional GlassFlow Rius API key
+
+## Quick Start
+
+### 1. Install Ollama & Pull Models (Windows)
 
 ```powershell
+# Install Ollama (or use the installer from https://ollama.com/download)
+winget install Ollama.Ollama
+
+# Start Ollama if not already running in the Windows tray
+ollama serve
+
+# Download both required models
+ollama pull mxbai-embed-large
+ollama pull qwen2.5:3b
+
+# Verify models
 ollama list
 ```
 
-Expected models:
-- `mxbai-embed-large:latest` (1024-dimensional embeddings via `http://localhost:11434/api/embed`)
-- `qwen2.5:3b` (chat & streaming responses via `http://localhost:11434/api/chat`)
-
-## 3. Start the Ollama Service
-
-On Windows, Ollama usually runs automatically as a tray service on `http://localhost:11434`. If it is not running, start it in a terminal:
+### 2. Activate Virtual Environment & Install Python Dependencies
 
 ```powershell
-ollama serve
+cd "c:\me\projects\02 Rag_For_Company\Rag_For_Company"
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
 
-Verify the API responds:
-
-```powershell
-Invoke-RestMethod http://localhost:11434/api/tags
-```
-
-## 4. Configure Environment Variables
-
-Copy `.env.example` to `.env` and fill in your credentials:
+### 3. Configure `.env`
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Required AI inference settings in `.env`:
+Update `.env` with your AWS S3, Pinecone, PostgreSQL, and Rius credentials while keeping the Ollama section:
 
-```env
+```dotenv
 OLLAMA_BASE_URL=http://localhost:11434
 EMBEDDING_PROVIDER=ollama
 OLLAMA_EMBED_MODEL=mxbai-embed-large
@@ -85,64 +169,77 @@ OLLAMA_TEMPERATURE=0.3
 OLLAMA_NUM_PREDICT=1024
 ```
 
-Keep your existing AWS S3 (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_BUCKET`), Pinecone (`PINECONE_API_KEY`, `PINECONE_INDEX_NAME=vwani-rag-index`), PostgreSQL (`DATABASE_URL`), and Rius (`RIUS_API_KEY`, `RIUS_SERVICE_NAME`) values in `.env`. Never commit `.env` (it is listed in `.gitignore`).
-
-## 5. Install Python Dependencies
-
-Activate the virtual environment and install dependencies:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-Initialize the PostgreSQL schema (`documents`, `chat_sessions`, `chat_messages`):
+### 4. Initialize PostgreSQL
 
 ```powershell
 python scripts/init_db.py
 ```
 
-## 6. Pinecone Index & Re-Indexing Notes
-
-- The Pinecone index `vwani-rag-index` must use **`1024` dimensions** with **`cosine`** metric.
-- `app/vector.py` verifies the existing index dimension before inserting or querying vectors and **never deletes an existing index automatically**.
-- If migrating an index that previously held vectors from a different embedding model (such as Bedrock Titan), do **not** mix old vectors with `mxbai-embed-large` vectors. Clear/recreate the index manually if its dimension differs, or re-embed existing S3 documents via `worker.ingest.reindex_documents_from_s3()`, which preserves document IDs and metadata.
-
-## 7. Run Individual Tests
-
-Make sure Ollama is running (`ollama serve`) and `.env` is configured, then run each verification script from the project root:
+### 5. Run the Application
 
 ```powershell
-# Test 1: Ollama connection & downloaded models
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Open **http://127.0.0.1:8000** (or Swagger docs at **http://127.0.0.1:8000/api/docs**).
+
+## Run with Docker
+
+```powershell
+docker build -t rag-for-company:local .
+docker run --rm --name rag-for-company --env-file .env -p 8000:8000 rag-for-company:local
+```
+
+*(When running in Docker on Windows/macOS against Ollama on the host, set `OLLAMA_BASE_URL=http://host.docker.internal:11434`.)*
+
+## Running Tests
+
+```powershell
 python test/ollama_connection_test.py
-
-# Test 2: mxbai-embed-large embeddings (1024 dims, batching, error handling)
 python test/ollama_embedding_test.py
-
-# Test 3: qwen2.5:3b chat generation, context grounding & streaming
 python test/ollama_chat_test.py
-
-# Test 4: Pinecone 1024-dim verification, upsert, similarity search & cleanup
 python test/pinecone_ollama_test.py
-
-# Test 5: Full RAG pipeline (S3 -> chunk -> Ollama embed -> Pinecone -> qwen2.5:3b -> PostgreSQL -> Rius)
 python test/full_rag_integration_test.py
 ```
 
-## 8. Start the Complete RAG Application
+## API Reference
 
-Start the FastAPI web server:
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Web application UI |
+| `GET` | `/health` | Full health check (Ollama, Pinecone, PostgreSQL, S3, Rius) |
+| `GET` | `/health/live` | Liveness check |
+| `GET` | `/health/ready` | Database readiness check |
+| `POST` | `/api/documents/upload` | Upload, extract (with OCR fallback), embed, and index document |
+| `GET` | `/api/documents` | List ingested documents |
+| `DELETE` | `/api/documents/{document_id}` | Delete document from Pinecone, S3, and PostgreSQL |
+| `POST` | `/api/chat` | Synchronous RAG answer |
+| `POST` | `/api/chat/stream` | SSE streaming RAG answer |
+| `GET` | `/api/sessions/{session_id}/messages` | Retrieve conversation history |
+| `POST` | `/api/feedback` | Save answer feedback |
+| `GET` | `/api/approvals` | List approval requests |
+| `POST` | `/api/approvals/{approval_id}/decision` | Record approval decision |
+| `GET` | `/api/admin/metrics` | Document and feedback counts |
+| `GET` | `/api/admin/guardrails` | Guardrail block counts |
 
-```powershell
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+## Pinecone Migration & Re-Indexing Notes
 
-Open [http://localhost:8000](http://localhost:8000) in your browser to upload documents (`.txt`, `.md`, `.csv`, `.json`, `.pdf`, `.docx`), inspect indexed documents, and chat with streaming responses.
+- `app/vector.py` verifies that `vwani-rag-index` has **`1024` dimensions** and **`cosine`** metric before inserting or searching, and **never deletes an existing index automatically**.
+- Never mix vectors from different embedding models (such as Bedrock Titan and `mxbai-embed-large`) inside the same index. Use `worker.ingest.reindex_documents_from_s3()` to re-embed existing S3 documents with `mxbai-embed-large` while preserving document IDs and metadata.
 
-Useful API endpoints:
-- `GET /health` — Health check for Ollama, Pinecone, PostgreSQL, S3, and Rius.
-- `POST /api/documents/upload` — Upload and index a document.
-- `GET /api/documents` — List indexed documents.
-- `DELETE /api/documents/{document_id}` — Remove a document from Pinecone, S3, and PostgreSQL.
-- `POST /api/chat` — Synchronous RAG chat endpoint.
-- `POST /api/chat/stream` — Server-Sent Events (SSE) streaming RAG chat endpoint.
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `Cannot connect to Ollama` | Run `ollama serve` or launch the Ollama app; verify `http://localhost:11434/api/tags` responds |
+| `Model ... is not downloaded` | Run `ollama pull mxbai-embed-large` and `ollama pull qwen2.5:3b` |
+| Pinecone dimension mismatch | Verify index dimension is `1024` (`cosine`); do not mix old Bedrock embeddings |
+| Database connection fails | Verify `DATABASE_URL` in `.env` uses Render's External Database URL |
+| Scanned PDF slow to upload | `RapidOCR` runs locally per page for image-only PDFs; allow ~1–2 minutes for multi-page scans |
+
+## Documentation
+
+- [docs/SETUP.md](docs/SETUP.md) — Quick setup checklist
+- [docs/1. Complete_Setup_and_Testing_Guide.md](docs/1.%20Complete_Setup_and_Testing_Guide.md) — Full environment, Ollama, AWS S3, Pinecone, PostgreSQL, and Rius walkthrough
+- [docs/2. Render_PostgreSQL_VSCode_SQLTools_Setup.md](docs/2.%20Render_PostgreSQL_VSCode_SQLTools_Setup.md) — Connecting VS Code SQLTools to Render PostgreSQL
+- [docs/3. Atlas_Implementation_Steps.md](docs/3.%20Atlas_Implementation_Steps.md) — Step-by-step module architecture overview
