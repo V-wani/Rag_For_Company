@@ -1,0 +1,289 @@
+name: RAGFlow AI CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - README.md
+      - docs/**
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ragflow-deployment
+  cancel-in-progress: false
+
+jobs:
+  # ==========================================
+  # 1. CONTINUOUS INTEGRATION (SYNTAX & SECURITY)
+  # ==========================================
+  integration:
+    name: Continuous Integration
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check Python Syntax
+        run: |
+          python -m compileall -q app worker scripts test
+
+      - name: Run Security & Guardrail Tests
+        run: |
+          python test/security_test.py
+
+  # ==========================================
+  # 2. CONTINUOUS DELIVERY - BUILD & PUSH TO ECR
+  # ==========================================
+  build-and-push-ecr-image:
+    name: Build & Push Docker Image (ECR)
+    needs: integration
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and Push Docker Image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY_NAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          test -n "$ECR_REGISTRY"
+          test -n "$ECR_REPOSITORY"
+
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          LATEST="$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+          echo "Building RAGFlow AI Docker image..."
+          docker build -t "$IMAGE" -t "$LATEST" .
+
+          echo "Pushing image to Amazon ECR..."
+          docker push "$IMAGE"
+          docker push "$LATEST"
+
+          echo "Docker image pushed: $IMAGE"
+
+  # ==========================================
+  # 3. CONTINUOUS DEPLOYMENT - AWS EC2
+  # ==========================================
+  continuous-deployment:
+    name: Deploy to AWS EC2
+    needs: build-and-push-ecr-image
+    runs-on: [self-hosted, linux, x64, ragflow-ec2]
+    environment: production
+
+    steps:
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Construct ECR Image URI
+        id: image
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY_NAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          IMAGE="${REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Pull Docker Image
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE"
+
+      - name: Validate Required Secrets
+        env:
+          APP_API_KEY: ${{ secrets.APP_API_KEY }}
+          ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
+          PINECONE_INDEX_NAME: ${{ secrets.PINECONE_INDEX_NAME }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+
+          REQUIRED=(
+            APP_API_KEY
+            ADMIN_API_KEY
+            AWS_ACCESS_KEY_ID
+            AWS_SECRET_ACCESS_KEY
+            AWS_REGION
+            S3_BUCKET
+            PINECONE_API_KEY
+            PINECONE_INDEX_NAME
+            DATABASE_URL
+          )
+
+          for name in "${REQUIRED[@]}"; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required GitHub secret: $name"
+              exit 1
+            fi
+          done
+
+          echo "All required production secrets are present."
+
+      - name: Stop Existing Container
+        run: |
+          docker rm -f ragflow-ai || true
+
+      - name: Start RAGFlow AI Container
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+
+          # Runtime & Security
+          ENVIRONMENT: production
+          APP_API_KEY: ${{ secrets.APP_API_KEY }}
+          ADMIN_API_KEY: ${{ secrets.ADMIN_API_KEY }}
+          EXPOSE_API_DOCS: "false"
+          ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS || 'http://127.0.0.1:8000' }}
+          RATE_LIMIT_PER_MINUTE: ${{ secrets.RATE_LIMIT_PER_MINUTE || '60' }}
+
+          # Local Ollama (running on EC2 host)
+          OLLAMA_BASE_URL: ${{ secrets.OLLAMA_BASE_URL || 'http://host.docker.internal:11434' }}
+          EMBEDDING_PROVIDER: ollama
+          OLLAMA_EMBED_MODEL: ${{ secrets.OLLAMA_EMBED_MODEL || 'mxbai-embed-large' }}
+          EMBED_DIM: ${{ secrets.EMBED_DIM || '1024' }}
+          CHAT_PROVIDER: ollama
+          OLLAMA_CHAT_MODEL: ${{ secrets.OLLAMA_CHAT_MODEL || 'qwen2.5:3b' }}
+          OLLAMA_TEMPERATURE: ${{ secrets.OLLAMA_TEMPERATURE || '0.3' }}
+          OLLAMA_NUM_PREDICT: ${{ secrets.OLLAMA_NUM_PREDICT || '1024' }}
+
+          # AWS S3 (document storage only)
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+          # Pinecone
+          PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
+          PINECONE_INDEX_NAME: ${{ secrets.PINECONE_INDEX_NAME }}
+          PINECONE_CLOUD: ${{ secrets.PINECONE_CLOUD || 'aws' }}
+          PINECONE_REGION: ${{ secrets.PINECONE_REGION || 'us-east-1' }}
+          PINECONE_READY_TIMEOUT: ${{ secrets.PINECONE_READY_TIMEOUT || '180' }}
+
+          # PostgreSQL (Render)
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+          # Rius Observability
+          RIUS_API_KEY: ${{ secrets.RIUS_API_KEY }}
+          RIUS_SERVICE_NAME: ${{ secrets.RIUS_SERVICE_NAME || 'vwani-rag-ai' }}
+          RIUS_DISABLED: ${{ secrets.RIUS_DISABLED || 'false' }}
+          RIUS_CAPTURE_CONTENT: ${{ secrets.RIUS_CAPTURE_CONTENT || 'false' }}
+
+          # RAG / HITL
+          HITL_ENABLED: ${{ secrets.HITL_ENABLED || 'true' }}
+          MEMORY_TURNS: ${{ secrets.MEMORY_TURNS || '6' }}
+
+        run: |
+          set -euo pipefail
+
+          docker run -d \
+            --name ragflow-ai \
+            --restart unless-stopped \
+            --add-host=host.docker.internal:host-gateway \
+            -e ENVIRONMENT \
+            -e APP_API_KEY \
+            -e ADMIN_API_KEY \
+            -e EXPOSE_API_DOCS \
+            -e ALLOWED_ORIGINS \
+            -e RATE_LIMIT_PER_MINUTE \
+            -e OLLAMA_BASE_URL \
+            -e EMBEDDING_PROVIDER \
+            -e OLLAMA_EMBED_MODEL \
+            -e EMBED_DIM \
+            -e CHAT_PROVIDER \
+            -e OLLAMA_CHAT_MODEL \
+            -e OLLAMA_TEMPERATURE \
+            -e OLLAMA_NUM_PREDICT \
+            -e AWS_ACCESS_KEY_ID \
+            -e AWS_SECRET_ACCESS_KEY \
+            -e AWS_REGION \
+            -e AWS_DEFAULT_REGION \
+            -e S3_BUCKET \
+            -e PINECONE_API_KEY \
+            -e PINECONE_INDEX_NAME \
+            -e PINECONE_CLOUD \
+            -e PINECONE_REGION \
+            -e PINECONE_READY_TIMEOUT \
+            -e DATABASE_URL \
+            -e RIUS_API_KEY \
+            -e RIUS_SERVICE_NAME \
+            -e RIUS_DISABLED \
+            -e RIUS_CAPTURE_CONTENT \
+            -e HITL_ENABLED \
+            -e MEMORY_TURNS \
+            -p 8000:8000 \
+            "$IMAGE"
+
+      - name: Verify Deployment Health
+        run: |
+          set -euo pipefail
+
+          sleep 8
+
+          if ! docker inspect -f '{{.State.Running}}' ragflow-ai | grep -qx true; then
+            echo "::error::ragflow-ai container failed to start"
+            docker logs --tail 100 ragflow-ai
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 http://127.0.0.1:8000/health/live > /dev/null
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 http://127.0.0.1:8000/health/ready > /dev/null
+          curl --fail --silent --show-error http://127.0.0.1:8000/ > /dev/null
+
+          echo "RAGFlow AI deployed successfully to AWS EC2."
+
+      - name: Prune Unused Docker Images
+        run: |
+          docker image prune -f
