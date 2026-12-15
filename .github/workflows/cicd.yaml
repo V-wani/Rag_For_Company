@@ -231,7 +231,8 @@ jobs:
           docker run -d \
             --name ragflow-ai \
             --restart unless-stopped \
-            --add-host=host.docker.internal:host-gateway \
+            --network host \
+            --add-host=host.docker.internal:127.0.0.1 \
             -e ENVIRONMENT \
             -e APP_API_KEY \
             -e ADMIN_API_KEY \
@@ -263,7 +264,6 @@ jobs:
             -e RIUS_CAPTURE_CONTENT \
             -e HITL_ENABLED \
             -e MEMORY_TURNS \
-            -p 8000:8000 \
             "$IMAGE"
 
       - name: Verify Deployment Health

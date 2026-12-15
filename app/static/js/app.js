@@ -49,19 +49,43 @@ const TRASH_SVG = `
   </svg>
 `;
 
-async function apiFetch(url, options = {}) {
+let apiPromptInFlight = null;
+
+async function requestKeyOnce(storageKey, promptLabel) {
+  if (apiPromptInFlight) {
+    return apiPromptInFlight;
+  }
+  apiPromptInFlight = Promise.resolve().then(() => {
+    const entered = window.prompt(promptLabel);
+    if (entered && entered.trim()) {
+      const cleaned = entered.trim();
+      sessionStorage.setItem(storageKey, cleaned);
+      return cleaned;
+    }
+    return null;
+  });
+  try {
+    return await apiPromptInFlight;
+  } finally {
+    apiPromptInFlight = null;
+  }
+}
+
+async function apiFetch(url, options = {}, { admin = false, silentAuth = false } = {}) {
+  const storageKey = admin ? "ragflow_admin_key" : "ragflow_api_key";
   const headers = new Headers(options.headers || {});
-  const savedKey = sessionStorage.getItem("ragflow_api_key");
+  const savedKey = sessionStorage.getItem(storageKey);
   if (savedKey && !headers.has("X-API-Key")) {
     headers.set("X-API-Key", savedKey);
   }
   let res = await fetch(url, { ...options, headers });
-  if (res.status === 401 || res.status === 403) {
-    const entered = window.prompt("Enter your RAGFlow AI API Key to continue:");
-    if (entered && entered.trim()) {
-      const cleaned = entered.trim();
-      sessionStorage.setItem("ragflow_api_key", cleaned);
-      headers.set("X-API-Key", cleaned);
+  if ((res.status === 401 || res.status === 403) && !silentAuth) {
+    const label = admin
+      ? "Enter your RAGFlow AI Admin Key (ADMIN_API_KEY):"
+      : "Enter your RAGFlow AI API Key (APP_API_KEY):";
+    const key = await requestKeyOnce(storageKey, label);
+    if (key) {
+      headers.set("X-API-Key", key);
       res = await fetch(url, { ...options, headers });
     }
   }
@@ -277,7 +301,7 @@ async function loadApprovals({ updateBadgeOnly = false } = {}) {
     approvalsList.innerHTML = "<div class='doc-meta'>Loading approvals...</div>";
   }
   try {
-    const res = await apiFetch("/api/approvals");
+    const res = await apiFetch("/api/approvals", {}, { admin: true, silentAuth: updateBadgeOnly });
     if (!res.ok) {
       throw new Error(await extractErrorDetail(res));
     }
@@ -349,7 +373,8 @@ async function loadApprovals({ updateBadgeOnly = false } = {}) {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ approve }),
-                }
+                },
+                { admin: true }
               );
               if (!decRes.ok) {
                 throw new Error(await extractErrorDetail(decRes));
