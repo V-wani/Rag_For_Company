@@ -8,14 +8,14 @@ WORKDIR /srv
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
-    && useradd --system --uid 10001 --no-create-home atlas
+    && useradd --system --uid 10001 --no-create-home vwani
 
-COPY --chown=atlas:atlas app ./app
-COPY --chown=atlas:atlas worker ./worker
-COPY --chown=atlas:atlas infra ./infra
-COPY --chown=atlas:atlas scripts ./scripts
+COPY --chown=vwani:vwani app ./app
+COPY --chown=vwani:vwani worker ./worker
+COPY --chown=vwani:vwani infra ./infra
+COPY --chown=vwani:vwani scripts ./scripts
 
-USER atlas
+USER vwani
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

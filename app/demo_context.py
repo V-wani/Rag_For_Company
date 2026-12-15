@@ -1,4 +1,4 @@
-"""Single-workspace principal context matching ATLAS-Enterprise-AI."""
+"""Single-workspace principal context for RAGFlow AI."""
 
 from dataclasses import dataclass
 

@@ -1,7 +1,8 @@
-"""LangGraph RAG workflow modeled on ATLAS-Enterprise-AI using local Ollama."""
+"""LangGraph RAG workflow for RAGFlow AI using local Ollama."""
 
 from __future__ import annotations
 
+import re
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -16,6 +17,38 @@ from app.observability import (
 )
 from app.services.ollama_service import OllamaService, get_ollama_service
 from app.vector import PineconeVectorStore, get_vector_store
+
+_FOLLOWUP_PATTERN = re.compile(
+    r"\b(?:it|that|this|they|them|those|these|more|else|same|above|previous|clarify|expand)\b",
+    re.I,
+)
+
+
+def build_retrieval_query(question: str, history: list[dict[str, str]] | None = None) -> str:
+    """Expand short or referential follow-ups with the prior user turn without diluting standalone queries."""
+    prior_questions = [m["content"] for m in (history or []) if m.get("role") == "user"]
+    if not prior_questions:
+        return question
+    if len(question.split()) <= 3 or _FOLLOWUP_PATTERN.search(question):
+        return f"{prior_questions[-1]}\nFollow-up: {question}"
+    return question
+
+
+def filter_relevant_matches(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter Pinecone matches by MIN_RELEVANCE and deduplicate repeated text snippets."""
+    min_score = settings.MIN_RELEVANCE
+    seen_texts: set[str] = set()
+    filtered: list[dict[str, Any]] = []
+    for match in matches:
+        score = float(match.get("score", 0.0))
+        if score < min_score:
+            continue
+        text = str(match.get("text") or match.get("metadata", {}).get("text", "")).strip()
+        if not text or text in seen_texts:
+            continue
+        seen_texts.add(text)
+        filtered.append(match)
+    return filtered
 
 
 class RAGState(TypedDict, total=False):
@@ -42,7 +75,7 @@ def build_rag_graph(
     ollama_service: OllamaService | None = None,
     vector_store: PineconeVectorStore | None = None,
 ):
-    """Build and compile the ATLAS-style RAG workflow (guard -> retrieve -> generate/no_evidence -> validate)."""
+    """Build and compile the 5-node RAGFlow AI workflow (guard -> retrieve -> generate/no_evidence -> validate)."""
     ollama = ollama_service or get_ollama_service()
     vectors = vector_store or get_vector_store()
 
@@ -56,9 +89,7 @@ def build_rag_graph(
         history = state.get("history", [])
         top_k = state.get("top_k", settings.TOP_K)
         namespace = state.get("namespace", "")
-
-        prior_questions = [m["content"] for m in history if m.get("role") == "user"]
-        query = f"{prior_questions[-1]}\nFollow-up: {question}" if prior_questions else question
+        query = build_retrieval_query(question, history)
 
         with start_as_current_span(
             "pinecone_retrieve",
@@ -68,11 +99,12 @@ def build_rag_graph(
             top_k=top_k,
         ) as span:
             query_embedding = ollama.embed_text(query)
-            matches = vectors.query_similar(
+            raw_matches = vectors.query_similar(
                 query_embedding,
                 top_k=top_k,
                 namespace=namespace,
             )
+            matches = filter_relevant_matches(raw_matches)
             span.set_retrieved_documents(
                 [{"id": m["id"], "score": m["score"]} for m in matches]
             )

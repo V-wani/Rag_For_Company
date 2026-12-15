@@ -1,4 +1,4 @@
-"""Conversation memory backed by PostgreSQL chat_messages (ATLAS-Enterprise-AI style)."""
+"""Conversation memory backed by PostgreSQL chat_messages for RAGFlow AI."""
 
 from __future__ import annotations
 

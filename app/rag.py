@@ -1,4 +1,4 @@
-"""High-level RAG pipeline modeled on ATLAS-Enterprise-AI using local Ollama."""
+"""High-level RAG pipeline for RAGFlow AI using local Ollama."""
 
 from __future__ import annotations
 
@@ -7,8 +7,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.config import settings
-from app.graph import build_rag_graph
-from app.guardrails import check_output, format_context_chunks, validate_question
+from app.graph import build_rag_graph, build_retrieval_query, filter_relevant_matches
+from app.guardrails import (
+    BLOCKED_OUTPUT_MESSAGE,
+    check_output,
+    contains_sensitive_output,
+    format_context_chunks,
+    validate_question,
+)
 from app.memory import get_or_create_session, load_history, save_turn
 from app.observability import (
     SpanKind,
@@ -129,18 +135,12 @@ class RAGPipeline:
         num_predict: int | None = None,
         persist_history: bool = True,
     ) -> Iterator[dict[str, Any]]:
-        """Retrieve context and stream tokens from Ollama qwen2.5:3b."""
+        """Retrieve relevant context and stream grounded tokens from Ollama qwen2.5:3b."""
         cleaned_question = validate_question(question)
         active_session_id = get_or_create_session(session_id)
         history = load_history(active_session_id) if persist_history else []
         k = top_k or settings.TOP_K
-
-        prior_questions = [m["content"] for m in history if m.get("role") == "user"]
-        retrieval_query = (
-            f"{prior_questions[-1]}\nFollow-up: {cleaned_question}"
-            if prior_questions
-            else cleaned_question
-        )
+        retrieval_query = build_retrieval_query(cleaned_question, history)
 
         with start_as_current_span(
             "rag_stream_answer",
@@ -155,11 +155,12 @@ class RAGPipeline:
                 top_k=k,
             ) as ret_span:
                 query_embedding = self.ollama.embed_text(retrieval_query)
-                matches = self.vectors.query_similar(
+                raw_matches = self.vectors.query_similar(
                     query_embedding,
                     top_k=k,
                     namespace=namespace,
                 )
+                matches = filter_relevant_matches(raw_matches)
                 ret_span.set_retrieved_documents(
                     [{"id": m["id"], "score": m["score"]} for m in matches]
                 )
@@ -210,6 +211,7 @@ class RAGPipeline:
                     "stream": True,
                 },
             ) as gen:
+                blocked_by_guardrail = False
                 for token in self.ollama.chat_stream(
                     question=cleaned_question,
                     context=context_chunks,
@@ -219,9 +221,16 @@ class RAGPipeline:
                 ):
                     gen.record_first_token()
                     collected_parts.append(token)
+                    if contains_sensitive_output("".join(collected_parts)):
+                        blocked_by_guardrail = True
+                        yield {"type": "replace", "content": BLOCKED_OUTPUT_MESSAGE}
+                        break
                     yield {"type": "token", "content": token}
 
-                full_answer = check_output("".join(collected_parts).strip())
+                raw_answer = "".join(collected_parts).strip()
+                full_answer = (
+                    BLOCKED_OUTPUT_MESSAGE if blocked_by_guardrail else check_output(raw_answer)
+                )
                 gen.set_response_model(self.ollama.chat_model)
                 gen.set_output(full_answer)
 

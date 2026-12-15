@@ -1,4 +1,4 @@
-"""FastAPI entrypoint with API auth, rate limiting, security headers, and HITL."""
+"""FastAPI entrypoint for RAGFlow AI with API auth, rate limiting, security headers, and HITL."""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="RAG_For_Company",
+    title="RAGFlow AI",
     description="Company RAG API powered by local Ollama, AWS S3, Pinecone, PostgreSQL, and Rius.",
     version="2.0.0",
     docs_url="/api/docs" if settings.EXPOSE_API_DOCS else None,
@@ -458,7 +458,7 @@ def _enforce_guardrails_and_hitl(
             "question": question,
             "answer": (
                 "This request requires administrator approval before any action "
-                f"(approval_id: {approval_id}). Review it via /api/approvals."
+                f"(Approval ID: {approval_id}). Click 'Review Approval' below or open Approvals to approve or reject it."
             ),
             "model": settings.OLLAMA_CHAT_MODEL,
             "sources": [],
@@ -531,9 +531,19 @@ async def chat_stream(
                 num_predict=payload.num_predict,
             ):
                 yield f"data: {json.dumps(event)}\n\n"
+        except OllamaModelNotFoundError:
+            yield f"data: {json.dumps({'type': 'error', 'status': 424, 'detail': 'Configured local AI model is not available on Ollama.'})}\n\n"
+        except OllamaTimeoutError:
+            yield f"data: {json.dumps({'type': 'error', 'status': 504, 'detail': 'Local AI inference timed out.'})}\n\n"
+        except (OllamaUnavailableError, OllamaError):
+            yield f"data: {json.dumps({'type': 'error', 'status': 503, 'detail': 'Local AI inference service (Ollama) is unavailable.'})}\n\n"
+        except PineconeVectorError:
+            yield f"data: {json.dumps({'type': 'error', 'status': 502, 'detail': 'Vector search service error.'})}\n\n"
+        except DatabaseError:
+            yield f"data: {json.dumps({'type': 'error', 'status': 502, 'detail': 'Database service error.'})}\n\n"
         except Exception as exc:
             logger.exception("Streaming chat error: %s", type(exc).__name__)
-            yield f"data: {json.dumps({'type': 'error', 'detail': 'Unable to complete chat response.'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'status': 500, 'detail': 'Unable to complete chat response.'})}\n\n"
 
     return StreamingResponse(
         event_generator(),

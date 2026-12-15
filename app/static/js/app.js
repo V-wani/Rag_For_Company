@@ -17,6 +17,14 @@ const newChatBtn = document.getElementById("new-chat-btn");
 const healthPill = document.getElementById("health-pill");
 const healthDot = document.getElementById("health-dot");
 
+const approvalsBtn = document.getElementById("approvals-btn");
+const pendingApprovalsBadge = document.getElementById("pending-approvals-badge");
+const approvalsModal = document.getElementById("approvals-modal");
+const closeApprovalsBtn = document.getElementById("close-approvals-btn");
+const refreshApprovalsBtn = document.getElementById("refresh-approvals-btn");
+const approvalsSummary = document.getElementById("approvals-summary");
+const approvalsList = document.getElementById("approvals-list");
+
 const AI_BADGE_SVG = `
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12 3a7.5 7.5 0 0 0-5.4 12.7c.4.4.7 1 .7 1.6V18a2 2 0 0 0 2 2h5.4a2 2 0 0 0 2-2v-.7c0-.6.3-1.2.7-1.6A7.5 7.5 0 0 0 12 3z" />
@@ -40,6 +48,23 @@ const TRASH_SVG = `
     <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
   </svg>
 `;
+
+async function extractErrorDetail(res) {
+  let detail = res.statusText || "Request failed";
+  try {
+    const data = await res.json();
+    if (data && data.detail) {
+      if (Array.isArray(data.detail)) {
+        detail = data.detail.map((item) => item.msg || JSON.stringify(item)).join("; ");
+      } else {
+        detail = String(data.detail);
+      }
+    }
+  } catch {
+    // keep default statusText if response is not JSON
+  }
+  return `Error ${res.status}: ${detail}`;
+}
 
 function createWelcomeCard() {
   const card = document.createElement("div");
@@ -76,7 +101,7 @@ function renderSources(sourcesEl, sources) {
     const pill = document.createElement("span");
     pill.className = "source-pill";
     const name = s.filename || s.document_id || "Document";
-    pill.textContent = `${name} (${s.score})`;
+    pill.textContent = `[${s.index || "•"}] ${name} (${s.score})`;
     sourcesEl.appendChild(pill);
   }
 }
@@ -87,11 +112,7 @@ function appendMessage(role, text, sources = [], { loading = false } = {}) {
 
   const avatar = document.createElement("div");
   avatar.className = `avatar-badge ${role === "user" ? "user" : "ai"}${loading ? " thinking" : ""}`;
-  if (role === "user") {
-    avatar.innerHTML = USER_BADGE_SVG;
-  } else {
-    avatar.innerHTML = AI_BADGE_SVG;
-  }
+  avatar.innerHTML = role === "user" ? USER_BADGE_SVG : AI_BADGE_SVG;
 
   const content = document.createElement("div");
   content.className = "message-content";
@@ -158,6 +179,9 @@ async function loadDocuments() {
   documentsList.innerHTML = "<li class='doc-meta'>Loading documents...</li>";
   try {
     const res = await fetch("/api/documents");
+    if (!res.ok) {
+      throw new Error(await extractErrorDetail(res));
+    }
     const data = await res.json();
     const docs = data.documents || [];
     if (docs.length === 0) {
@@ -198,13 +222,18 @@ async function loadDocuments() {
       const delBtn = document.createElement("button");
       delBtn.className = "icon-delete-btn";
       delBtn.type = "button";
-      delBtn.title = `Delete ${doc.filename}`;
-      delBtn.setAttribute("aria-label", `Delete ${doc.filename}`);
+      delBtn.title = `Delete ${displayTitle}`;
+      delBtn.setAttribute("aria-label", `Delete ${displayTitle}`);
       delBtn.innerHTML = TRASH_SVG;
       delBtn.onclick = async () => {
         delBtn.disabled = true;
         try {
-          await fetch(`/api/documents/${doc.id}`, { method: "DELETE" });
+          const delRes = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
+            method: "DELETE",
+          });
+          if (!delRes.ok) {
+            setUploadStatus(await extractErrorDetail(delRes), "error");
+          }
           await loadDocuments();
         } finally {
           delBtn.disabled = false;
@@ -216,9 +245,138 @@ async function loadDocuments() {
       documentsList.appendChild(li);
     }
   } catch (err) {
-    documentsList.innerHTML = `<li class="doc-meta">Error loading documents: ${err.message}</li>`;
+    documentsList.innerHTML = "";
+    const li = document.createElement("li");
+    li.className = "doc-meta";
+    li.textContent = err.message;
+    documentsList.appendChild(li);
   }
 }
+
+async function loadApprovals({ updateBadgeOnly = false } = {}) {
+  if (!updateBadgeOnly) {
+    approvalsList.innerHTML = "<div class='doc-meta'>Loading approvals...</div>";
+  }
+  try {
+    const res = await fetch("/api/approvals");
+    if (!res.ok) {
+      throw new Error(await extractErrorDetail(res));
+    }
+    const data = await res.json();
+    const approvals = data.approvals || [];
+    const pendingCount = approvals.filter(
+      (a) => String(a.status).toLowerCase() === "pending"
+    ).length;
+
+    pendingApprovalsBadge.textContent = String(pendingCount);
+    pendingApprovalsBadge.classList.toggle("hidden", pendingCount === 0);
+
+    if (updateBadgeOnly) return;
+
+    approvalsSummary.textContent = `${pendingCount} pending · ${approvals.length} total`;
+    approvalsList.replaceChildren();
+
+    if (approvals.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "doc-meta";
+      empty.textContent =
+        "No approval requests yet. Action requests (e.g., delete, export, update policy) appear here for review.";
+      approvalsList.appendChild(empty);
+      return;
+    }
+
+    for (const item of approvals) {
+      const card = document.createElement("div");
+      card.className = "approval-card";
+
+      const top = document.createElement("div");
+      top.className = "approval-top";
+
+      const questionEl = document.createElement("div");
+      questionEl.className = "approval-question";
+      questionEl.textContent = item.question;
+
+      const statusBadge = document.createElement("span");
+      statusBadge.className = `approval-status ${item.status}`;
+      statusBadge.textContent = item.status;
+
+      top.append(questionEl, statusBadge);
+      card.appendChild(top);
+
+      const meta = document.createElement("div");
+      meta.className = "approval-meta";
+      const created = item.created_at ? new Date(item.created_at).toLocaleString() : "";
+      meta.textContent = `Requested by ${item.requester} · ${created}`;
+      card.appendChild(meta);
+
+      if (String(item.status).toLowerCase() === "pending") {
+        const actions = document.createElement("div");
+        actions.className = "approval-actions";
+
+        for (const [label, approve, cls] of [
+          ["Approve", true, "approve-btn"],
+          ["Reject", false, "reject-btn"],
+        ]) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = cls;
+          btn.textContent = label;
+          btn.onclick = async () => {
+            btn.disabled = true;
+            try {
+              const decRes = await fetch(
+                `/api/approvals/${encodeURIComponent(item.id)}/decision`,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ approve }),
+                }
+              );
+              if (!decRes.ok) {
+                throw new Error(await extractErrorDetail(decRes));
+              }
+              await loadApprovals();
+            } catch (err) {
+              approvalsSummary.textContent = err.message;
+              btn.disabled = false;
+            }
+          };
+          actions.appendChild(btn);
+        }
+        card.appendChild(actions);
+      } else {
+        const reviewed = document.createElement("div");
+        reviewed.className = "approval-meta";
+        const reviewedAt = item.reviewed_at ? new Date(item.reviewed_at).toLocaleString() : "";
+        reviewed.textContent = `Reviewed by ${item.reviewer || "admin"} · ${reviewedAt} · Decision logged only`;
+        card.appendChild(reviewed);
+      }
+
+      approvalsList.appendChild(card);
+    }
+  } catch (err) {
+    if (!updateBadgeOnly) {
+      approvalsSummary.textContent = err.message;
+      approvalsList.replaceChildren();
+    }
+  }
+}
+
+function openApprovalsModal() {
+  approvalsModal.classList.remove("hidden");
+  loadApprovals();
+}
+
+function closeApprovalsModal() {
+  approvalsModal.classList.add("hidden");
+}
+
+approvalsBtn.addEventListener("click", openApprovalsModal);
+closeApprovalsBtn.addEventListener("click", closeApprovalsModal);
+refreshApprovalsBtn.addEventListener("click", () => loadApprovals());
+approvalsModal.addEventListener("click", (e) => {
+  if (e.target === approvalsModal) closeApprovalsModal();
+});
 
 fileInput.addEventListener("change", updateSelectedFileLabel);
 
@@ -267,10 +425,10 @@ uploadForm.addEventListener("submit", async (e) => {
       method: "POST",
       body: formData,
     });
-    const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.detail || "Upload failed");
+      throw new Error(await extractErrorDetail(res));
     }
+    const data = await res.json();
     setUploadStatus(
       `Indexed ${data.filename} (${data.chunk_count} chunks, ${data.embedding_dim}d).`,
       "success"
@@ -279,7 +437,7 @@ uploadForm.addEventListener("submit", async (e) => {
     updateSelectedFileLabel();
     await loadDocuments();
   } catch (err) {
-    setUploadStatus(`Upload error: ${err.message}`, "error");
+    setUploadStatus(err.message, "error");
     await loadDocuments();
   } finally {
     uploadBtn.disabled = false;
@@ -320,7 +478,7 @@ chatForm.addEventListener("submit", async (e) => {
     });
 
     if (!res.ok || !res.body) {
-      throw new Error(`HTTP ${res.status}`);
+      throw new Error(await extractErrorDetail(res));
     }
 
     const reader = res.body.getReader();
@@ -351,11 +509,27 @@ chatForm.addEventListener("submit", async (e) => {
           }
           assistantMsg.bubble.textContent += payload.content;
           messagesEl.scrollTop = messagesEl.scrollHeight;
+        } else if (payload.type === "replace") {
+          hasFirstToken = true;
+          assistantMsg.avatar.classList.remove("thinking");
+          assistantMsg.bubble.classList.add("error-bubble");
+          assistantMsg.bubble.textContent = payload.content;
+          messagesEl.scrollTop = messagesEl.scrollHeight;
         } else if (payload.type === "done") {
           sessionId = payload.session_id;
           latestSources = payload.sources || latestSources;
           if (!hasFirstToken && !assistantMsg.bubble.textContent) {
             assistantMsg.bubble.textContent = "No response generated.";
+          }
+          if (payload.status === "pending_approval") {
+            assistantMsg.bubble.classList.add("hitl-bubble");
+            const reviewBtn = document.createElement("button");
+            reviewBtn.type = "button";
+            reviewBtn.className = "inline-hitl-btn";
+            reviewBtn.textContent = "Review Approval →";
+            reviewBtn.onclick = openApprovalsModal;
+            assistantMsg.content.appendChild(reviewBtn);
+            loadApprovals({ updateBadgeOnly: true });
           }
           if (latestSources.length > 0) {
             renderSources(assistantMsg.sourcesEl, latestSources);
@@ -364,13 +538,17 @@ chatForm.addEventListener("submit", async (e) => {
             }
           }
         } else if (payload.type === "error") {
-          assistantMsg.bubble.textContent = `Error: ${payload.detail}`;
+          assistantMsg.avatar.classList.remove("thinking");
+          assistantMsg.bubble.classList.add("error-bubble");
+          const codePrefix = payload.status ? `Error ${payload.status}: ` : "Error: ";
+          assistantMsg.bubble.textContent = `${codePrefix}${payload.detail}`;
         }
       }
     }
   } catch (err) {
     assistantMsg.avatar.classList.remove("thinking");
-    assistantMsg.bubble.textContent = `Chat error: ${err.message}`;
+    assistantMsg.bubble.classList.add("error-bubble");
+    assistantMsg.bubble.textContent = err.message;
   } finally {
     assistantMsg.avatar.classList.remove("thinking");
     sendBtn.disabled = false;
@@ -386,3 +564,4 @@ newChatBtn.addEventListener("click", () => {
 
 checkHealth();
 loadDocuments();
+loadApprovals({ updateBadgeOnly: true });

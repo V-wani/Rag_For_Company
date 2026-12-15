@@ -1,4 +1,4 @@
-"""Privacy-first GlassFlow Rius observability aligned with ATLAS-Enterprise-AI."""
+"""Privacy-first GlassFlow Rius observability for RAGFlow AI."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ initialize = init_observability
 
 
 def trace(name: str):
-    """Simple decorator matching ATLAS-Enterprise-AI @trace(name)."""
+    """Decorator wrapping functions with privacy-safe Rius observation spans."""
     def decorate(fn):
         return observe(name=name, capture_input=False, capture_output=False)(fn)
     return decorate

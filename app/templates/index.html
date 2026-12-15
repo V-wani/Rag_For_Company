@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RAG_For_Company — Local Ollama Knowledge Assistant</title>
+  <title>RAGFlow AI — Local Ollama Knowledge Assistant</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/css/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=6" />
 </head>
 <body>
   <div class="layout">
     <aside class="sidebar">
       <div class="brand">
-        <h1>RAG_For_Company</h1>
+        <h1>RAGFlow AI</h1>
         <p class="subtitle">Local Ollama Inference</p>
         <div class="brand-divider"></div>
         <div class="badges">
@@ -73,7 +73,12 @@
             <span id="health-pill" class="health-pill">Checking services...</span>
           </div>
         </div>
-        <button id="new-chat-btn" class="ghost-btn new-chat-btn" type="button">New Chat</button>
+        <div class="header-actions">
+          <button id="approvals-btn" class="ghost-btn approvals-btn" type="button">
+            Approvals <span id="pending-approvals-badge" class="count-badge hidden">0</span>
+          </button>
+          <button id="new-chat-btn" class="ghost-btn new-chat-btn" type="button">New Chat</button>
+        </div>
       </header>
 
       <div id="messages" class="messages">
@@ -122,6 +127,23 @@
     </main>
   </div>
 
-  <script src="/static/js/app.js?v=3"></script>
+  <div id="approvals-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="approvals-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="approvals-modal-title">Human-in-the-Loop Approvals</h2>
+          <p class="modal-subtitle">Review pending action requests. Decisions are logged for audit without auto-executing destructive actions.</p>
+        </div>
+        <div class="modal-header-actions">
+          <button id="refresh-approvals-btn" class="ghost-btn" type="button">Refresh</button>
+          <button id="close-approvals-btn" class="ghost-btn" type="button" aria-label="Close approvals">Close</button>
+        </div>
+      </div>
+      <div id="approvals-summary" class="status-text"></div>
+      <div id="approvals-list" class="approvals-list"></div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js?v=6"></script>
 </body>
 </html>
