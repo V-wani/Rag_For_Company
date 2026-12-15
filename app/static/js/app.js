@@ -49,6 +49,25 @@ const TRASH_SVG = `
   </svg>
 `;
 
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const savedKey = sessionStorage.getItem("ragflow_api_key");
+  if (savedKey && !headers.has("X-API-Key")) {
+    headers.set("X-API-Key", savedKey);
+  }
+  let res = await fetch(url, { ...options, headers });
+  if (res.status === 401 || res.status === 403) {
+    const entered = window.prompt("Enter your RAGFlow AI API Key to continue:");
+    if (entered && entered.trim()) {
+      const cleaned = entered.trim();
+      sessionStorage.setItem("ragflow_api_key", cleaned);
+      headers.set("X-API-Key", cleaned);
+      res = await fetch(url, { ...options, headers });
+    }
+  }
+  return res;
+}
+
 async function extractErrorDetail(res) {
   let detail = res.statusText || "Request failed";
   try {
@@ -178,7 +197,7 @@ async function checkHealth() {
 async function loadDocuments() {
   documentsList.innerHTML = "<li class='doc-meta'>Loading documents...</li>";
   try {
-    const res = await fetch("/api/documents");
+    const res = await apiFetch("/api/documents");
     if (!res.ok) {
       throw new Error(await extractErrorDetail(res));
     }
@@ -228,7 +247,7 @@ async function loadDocuments() {
       delBtn.onclick = async () => {
         delBtn.disabled = true;
         try {
-          const delRes = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
+          const delRes = await apiFetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
             method: "DELETE",
           });
           if (!delRes.ok) {
@@ -258,7 +277,7 @@ async function loadApprovals({ updateBadgeOnly = false } = {}) {
     approvalsList.innerHTML = "<div class='doc-meta'>Loading approvals...</div>";
   }
   try {
-    const res = await fetch("/api/approvals");
+    const res = await apiFetch("/api/approvals");
     if (!res.ok) {
       throw new Error(await extractErrorDetail(res));
     }
@@ -324,7 +343,7 @@ async function loadApprovals({ updateBadgeOnly = false } = {}) {
           btn.onclick = async () => {
             btn.disabled = true;
             try {
-              const decRes = await fetch(
+              const decRes = await apiFetch(
                 `/api/approvals/${encodeURIComponent(item.id)}/decision`,
                 {
                   method: "POST",
@@ -421,7 +440,7 @@ uploadForm.addEventListener("submit", async (e) => {
   setUploadStatus("Uploading to S3, extracting text, and indexing via Ollama...");
 
   try {
-    const res = await fetch("/api/documents/upload", {
+    const res = await apiFetch("/api/documents/upload", {
       method: "POST",
       body: formData,
     });
@@ -471,7 +490,7 @@ chatForm.addEventListener("submit", async (e) => {
   let hasFirstToken = false;
 
   try {
-    const res = await fetch("/api/chat/stream", {
+    const res = await apiFetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, session_id: sessionId }),

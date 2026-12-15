@@ -27,10 +27,10 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -59,10 +59,10 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -106,7 +106,7 @@ jobs:
 
     steps:
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -278,9 +278,13 @@ jobs:
             exit 1
           fi
 
-          curl --fail --silent --show-error --retry 5 --retry-delay 3 http://127.0.0.1:8000/health/live > /dev/null
-          curl --fail --silent --show-error --retry 5 --retry-delay 3 http://127.0.0.1:8000/health/ready > /dev/null
-          curl --fail --silent --show-error http://127.0.0.1:8000/ > /dev/null
+          for url in "http://127.0.0.1:8000/health/live" "http://127.0.0.1:8000/health/ready" "http://127.0.0.1:8000/"; do
+            if command -v curl >/dev/null 2>&1; then
+              curl --fail --silent --show-error --retry 5 --retry-delay 3 "$url" > /dev/null
+            else
+              python3 -c "import urllib.request; urllib.request.urlopen('$url', timeout=10)"
+            fi
+          done
 
           echo "RAGFlow AI deployed successfully to AWS EC2."
 
